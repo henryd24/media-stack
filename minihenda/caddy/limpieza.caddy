@@ -1,0 +1,3 @@
+http://limpieza.minihenda.local, http://limpieza.minihenda.lan {
+	reverse_proxy 127.0.0.1:8099
+}

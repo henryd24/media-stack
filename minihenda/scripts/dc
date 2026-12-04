@@ -1,0 +1,4 @@
+#!/bin/sh
+# Docker Compose del media-stack: corre en el daemon ROOTLESS (contexto "rootless").
+# Uso: ./scripts/dc ps | up -d | logs -f sonarr | down ...
+cd "$(dirname "$0")/.." && exec docker --context rootless compose "$@"

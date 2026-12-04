@@ -114,3 +114,14 @@ services:
     restart: unless-stopped
     environment: { TZ: "${TZ}", LOG_LEVEL: info }
     ports: ["127.0.0.1:8191:8191"]
+
+  # Panel propio: ve qué ocupa espacio y (etapa 2) limpia películas/series de una vez
+  limpieza:
+    build: ./limpieza
+    container_name: limpieza
+    restart: unless-stopped
+    env_file: limpieza.env
+    user: "0:0"   # root del contenedor = tu usuario en el host (Docker rootless)
+    environment: { TZ: "${TZ}", DATA_DIR: /data, LOG_DIR: /log }
+    ports: ["127.0.0.1:8099:8099"]
+    volumes: ["${DATA_DIR}:/data:ro", "${CONFIG_DIR}/limpieza:/log"]

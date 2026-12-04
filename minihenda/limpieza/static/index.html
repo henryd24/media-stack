@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Limpieza</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--tx:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--ok:#4ade80;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,sans-serif;padding:16px;max-width:1300px;margin:auto}
+h1{font-size:20px;margin:0 0 12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.card b{display:block;font-size:20px}.card span{color:var(--mut);font-size:12px}
+.bar{height:8px;background:var(--line);border-radius:4px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+input,select,button{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;min-width:900px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:var(--card);cursor:pointer;white-space:nowrap;position:sticky;top:0}
+tr:hover td{background:#17223a}
+.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;background:var(--line);margin:1px 2px 1px 0}
+.tag.ok{background:#14532d;color:var(--ok)}.tag.warn{background:#422006;color:var(--warn)}
+.mut{color:var(--mut)}.err{background:#450a0a;border:1px solid #7f1d1d;padding:8px 12px;border-radius:8px;margin-bottom:10px}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:16px}
+#modal .box{background:var(--card);border:1px solid var(--line);border-radius:12px;max-width:640px;width:100%;max-height:85vh;overflow:auto;padding:16px}
+#modal ul{padding-left:18px;margin:8px 0}.danger{background:#b91c1c;border-color:#b91c1c}
+.lock{cursor:pointer;opacity:.35;background:none;border:0;padding:0 4px}.lock.on{opacity:1}
+.note{color:var(--mut);font-size:12px;margin:8px 0}
+</style>
+</head>
+<body>
+<h1>Limpieza <span class="mut" style="font-size:13px">· películas, series y anime</span></h1>
+<div id="errors"></div>
+<div class="cards" id="cards"></div>
+<div class="tools">
+  <input id="q" placeholder="Buscar título…" size="22">
+  <select id="kind"><option value="">Todo</option><option value="movie">Películas</option><option value="series">Series</option><option value="anime">Anime</option></select>
+  <select id="watch"><option value="">Cualquier estado</option><option value="none">Nadie la vio</option><option value="all">Vista por todos</option><option value="some">Vista por alguien</option></select>
+  <button id="refresh">Actualizar</button>
+  <button id="clean" disabled style="border-color:#b91c1c">Limpiar selección…</button><button id="logbtn">Historial</button>
+  <span id="sel" class="mut"></span>
+</div>
+<div class="tablewrap"><table>
+<thead><tr>
+ <th><input type="checkbox" id="all"></th><th></th>
+ <th data-k="title">Título</th><th data-k="kind">Tipo</th><th data-k="size">Peso</th>
+ <th data-k="quality">Calidad</th><th data-k="added">Agregado</th>
+ <th>Pidió</th><th>Vista por</th><th>Torrent</th>
+</tr></thead><tbody id="rows"></tbody></table></div>
+<p class="note">El peso es el del archivo en la biblioteca. Con hardlinks, el espacio solo se libera al borrar también el torrent.</p>
+<div id="orph"></div>
+<div id="modal"><div class="box" id="mbox"></div></div>
+<script>
+const $=s=>document.querySelector(s);
+const fmt=b=>b>=1e12?(b/1e12).toFixed(2)+' TB':b>=1e9?(b/1e9).toFixed(1)+' GB':(b/1e6).toFixed(0)+' MB';
+const KN={movie:'Película',series:'Serie',anime:'Anime'};
+let D=null,sort={k:'size',d:-1},sel=new Set(),open=new Set();
+async function load(r){
+  const res=await fetch('/api/data'+(r?'?refresh=1':''));D=await res.json();render();
+}
+function visible(){
+  const q=$('#q').value.toLowerCase(),k=$('#kind').value,w=$('#watch').value;
+  const n=D.users.length;
+  return D.items.filter(i=>{
+    const c=Object.keys(i.watched_by).length;
+    return (!q||i.title.toLowerCase().includes(q))&&(!k||i.kind===k)&&
+      (!w||(w==='none'&&c===0)||(w==='all'&&n>0&&c>=n)||(w==='some'&&c>0));
+  }).sort((a,b)=>{const x=a[sort.k],y=b[sort.k];return (x>y?1:x<y?-1:0)*sort.d});
+}
+function render(){
+  $('#errors').innerHTML=D.errors.map(e=>`<div class="err">⚠ ${e}</div>`).join('');
+  const s=D.summary,used=s.disk_total-s.disk_free,bk=s.by_kind;
+  $('#cards').innerHTML=
+   `<div class="card"><b>${fmt(s.disk_free)} libres</b><span>de ${fmt(s.disk_total)}</span><div class="bar"><i style="width:${used/s.disk_total*100}%"></i></div></div>`+
+   ['movie','series','anime'].map(k=>`<div class="card"><b>${fmt((bk[k]||{size:0}).size)}</b><span>${KN[k]}s · ${(bk[k]||{count:0}).count}</span></div>`).join('')+
+   `<div class="card"><b>${fmt(s.torrents_size)}</b><span>en qBittorrent (hardlinks: no suma)</span></div>`;
+  const rows=visible();
+  $('#rows').innerHTML=rows.map(i=>{
+    const w=Object.entries(i.watched_by);
+    const t=i.torrents.length?i.torrents.map(t=>`<span class="tag ${t.seeding?'warn':''}">${t.seeding?'sembrando':t.state} · ratio ${t.ratio}</span>`).join(''):'<span class="mut">—</span>';
+    return `<tr><td><input type="checkbox" data-id="${i.id}" ${sel.has(i.id)?'checked':''} ${i.protected?'disabled':''}></td><td><button class="lock ${i.protected?'on':''}" data-lock="${i.id}" title="Proteger de borrado">🔒</button></td>
+     <td>${i.seasons&&i.seasons.length?`<button class="lock on" style="opacity:.8" data-open="${i.id}" title="Temporadas">${open.has(i.id)?'▾':'▸'}</button>`:''}<b>${i.title}</b> <span class="mut">${i.year||''}</span></td><td>${KN[i.kind]}</td><td>${fmt(i.size)}</td>
+     <td>${i.quality}</td><td>${i.added}</td>
+     <td>${i.requested_by.map(u=>`<span class="tag">${u}</span>`).join('')||'<span class="mut">—</span>'}</td>
+     <td>${w.map(([u,d])=>`<span class="tag ok" title="${d}">${u}</span>`).join('')||'<span class="mut">nadie</span>'}</td>
+     <td>${t}</td></tr>`+(open.has(i.id)?i.seasons.map(x=>{const sw=Object.entries(x.watched_by);return `<tr style="background:#111c33"><td><input type="checkbox" data-id="${x.id}" data-parent="${i.id}" ${sel.has(x.id)?'checked':''} ${i.protected?'disabled':''}></td><td></td><td>↳ Temporada ${x.n}</td><td>${KN[i.kind]}</td><td>${fmt(x.size)}</td><td>${x.episodes} episodios</td><td></td><td></td><td>${sw.map(([u,d])=>`<span class="tag ok" title="${d}">${u}</span>`).join('')||'<span class="mut">nadie</span>'}</td><td></td></tr>`}).join(''):'')}).join('');
+  const total=D.items.reduce((a,i)=>a+(sel.has(i.id)?i.size:0)+(i.seasons||[]).reduce((b,x)=>b+(sel.has(x.id)?x.size:0),0),0);
+  $('#clean').disabled=!sel.size;
+  $('#sel').textContent=sel.size?`${sel.size} seleccionados · ${fmt(total)}`:`${rows.length} títulos`;
+  if(D.orphan_torrents.length)$('#orph').innerHTML=`<p class="note">Torrents sin película/serie asociada: ${D.orphan_torrents.map(t=>t.name+' ('+fmt(t.size)+')').join(' · ')}</p>`;
+  else $('#orph').innerHTML='';
+}
+document.addEventListener('change',e=>{
+  if(e.target.dataset.id){const id=e.target.dataset.id;e.target.checked?sel.add(id):sel.delete(id);
+    if(e.target.checked){if(e.target.dataset.parent)sel.delete(e.target.dataset.parent);
+      else{const it=D.items.find(x=>x.id===id);(it&&it.seasons||[]).forEach(x=>sel.delete(x.id))}}
+    render()}
+  else if(e.target.id==='all'){visible().forEach(i=>e.target.checked?sel.add(i.id):sel.delete(i.id));render()}
+  else if(['kind','watch'].includes(e.target.id))render();
+});
+$('#q').oninput=render;$('#refresh').onclick=()=>load(true);
+document.querySelectorAll('th[data-k]').forEach(th=>th.onclick=()=>{const k=th.dataset.k;sort={k,d:sort.k===k?-sort.d:(k==='size'||k==='added'?-1:1)};render()});
+document.addEventListener('click',async e=>{
+  if(e.target.dataset&&e.target.dataset.open){const o=e.target.dataset.open;open.has(o)?open.delete(o):open.add(o);render();return}
+  const l=e.target.dataset&&e.target.dataset.lock;
+  if(l){const on=!e.target.classList.contains('on');await post('/api/protect',{id:l,on});if(on)sel.delete(l);load(true)}
+});
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const close=()=>{$('#modal').style.display='none'};
+$('#modal').onclick=e=>{if(e.target.id==='modal')close()};
+$('#clean').onclick=async()=>{
+  const d=await post('/api/preview',{ids:[...sel]});
+  const okp=d.plan.filter(p=>p.ok),bad=d.plan.filter(p=>!p.ok);
+  $('#mbox').innerHTML=`<h2 style="margin:0 0 8px">Confirmar borrado</h2>
+   <p>Se borrarán <b>${okp.length}</b> título(s) y liberarán <b>${fmt(d.total)}</b>. Incluye archivos, torrent y registro en Seerr. <b>No se puede deshacer.</b></p>
+   <ul>${okp.map(p=>`<li><b>${esc(p.title)}</b> · ${fmt(p.size)}${p.warnings.map(w=>`<br><span class="tag warn">⚠ ${esc(w)}</span>`).join('')}</li>`).join('')}</ul>
+   ${bad.length?`<p class="mut">No se tocarán: ${bad.map(p=>esc((p.title||p.id)+' ('+p.reason+')')).join(' · ')}</p>`:''}
+   <label><input type="checkbox" id="excl"> Evitar que Radarr/Sonarr la vuelvan a agregar solas (lista de exclusión; en temporadas no aplica, se desmonitorizan)</label>
+   <div style="margin-top:12px;display:flex;gap:8px"><button class="danger" id="go" ${okp.length?'':'disabled'}>Borrar definitivamente</button><button id="cancel">Cancelar</button></div>`;
+  $('#modal').style.display='flex';$('#cancel').onclick=close;
+  $('#go').onclick=async()=>{
+    $('#go').disabled=true;$('#go').textContent='Borrando…';
+    const r=await post('/api/delete',{ids:okp.map(p=>p.id),confirm:true,exclusion:$('#excl').checked});
+    sel.clear();
+    $('#mbox').innerHTML='<h2 style="margin:0 0 8px">Resultado</h2>'+(r.error?`<div class="err">${esc(r.error)}</div>`:'<ul>'+r.results.map(x=>`<li><b>${esc(x.title||x.id)}</b>${x.error?`<br><span class="tag warn">${esc(x.error)}</span>`:''}${x.skipped?`<br>omitida: ${esc(x.skipped)}`:''}${(x.steps||[]).map(s=>`<br>${s.includes('FALL')?'⚠':'✓'} ${esc(s)}`).join('')}</li>`).join('')+'</ul>')+'<button id="ok">Cerrar</button>';
+    $('#ok').onclick=()=>{close();load(true)};
+  };
+};
+$('#logbtn').onclick=async()=>{
+  const r=await (await fetch('/api/log')).json();
+  $('#mbox').innerHTML='<h2 style="margin:0 0 8px">Historial</h2>'+(r.lines.length?'<ul>'+r.lines.reverse().map(l=>{const o=JSON.parse(l);return `<li>${o.t} · <b>${esc(o.borrado)}</b> ${fmt(o.size)}</li>`}).join('')+'</ul>':'<p class="mut">Nada borrado todavía.</p>')+'<button id="ok">Cerrar</button>';
+  $('#modal').style.display='flex';$('#ok').onclick=close;
+};
+load();
+</script>
+</body>
+</html>
