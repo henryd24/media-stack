@@ -131,6 +131,20 @@ def setup_recyclarr(sk, rk):
     r = subprocess.run(["docker", "exec", "recyclarr", "recyclarr", "sync"], capture_output=True, text=True)
     print("Recyclarr", "OK (perfiles TRaSH sincronizados)" if r.returncode == 0 else "sync falló (revisa `docker logs recyclarr`)")
 
+# ---- Bazarr: sincronizar subtítulos con el audio (ffsubsync, incluido en Bazarr) y puntaje mínimo más flexible
+def setup_bazarr():
+    cfg = (CONF / "bazarr" / "config" / "config.yaml")
+    for _ in range(40):
+        if cfg.exists(): break
+        time.sleep(3)
+    m = re.search(r"^\s+apikey: (\S+)", cfg.read_text(), re.M) if cfg.exists() else None
+    if not m: print("Bazarr: sin config.yaml aún; vuelve a ejecutar"); return
+    data = urllib.parse.urlencode({"settings-subsync-use_subsync": "true", "settings-subsync-use_subsync_threshold": "false",
+                                   "settings-general-minimum_score": "80"}).encode()
+    req = urllib.request.Request("http://127.0.0.1:6767/api/system/settings", data=data, headers={"X-API-KEY": m.group(1)})
+    try: urllib.request.urlopen(req, timeout=30); print("Bazarr OK  subsync activado, puntaje mínimo series=80")
+    except Exception as e: print(f"Bazarr: no pude aplicar ajustes ({e})")
+
 if __name__ == "__main__":
     pw = setup_qbit()
     sk = setup_arr("sonarr", 8989, "tv", "/data/media/tv", "tvCategory", pw)
@@ -138,4 +152,5 @@ if __name__ == "__main__":
     setup_prowlarr([("Sonarr", 8989, sk), ("Radarr", 7878, rk)])
     setup_recyclarr(sk, rk)
     setup_idioma("radarr", 7878, rk); setup_idioma("sonarr", 8989, sk)
+    setup_bazarr()
     print("\nFalta (UI): indexers en Prowlarr, Bazarr (proveedores+Sonarr/Radarr), Jellyseerr (login Jellyfin) y libraries en Jellyfin.")

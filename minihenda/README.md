@@ -30,4 +30,9 @@ Si hay un release dual se prefiere; si no, se baja el idioma original (normalmen
 Límites: depende del título del release, y la calidad pesa más que el puntaje. Para otro idioma edita `LANG_TERM` en
 `scripts/configure.py`. Los YAML de `recyclarr/` llevan `reset_unmatched_scores.except` para que la sincronización diaria no borre los puntajes.
 
+## Subtítulos (Bazarr)
+
+`configure.py` activa la sincronización automática de subtítulos con el audio (ffsubsync) y baja el puntaje mínimo de
+series a 80, para evitar subtítulos desfasados y que falten en español. Los ya descargados se sincronizan desde Bazarr (acción "Sync").
+
 Recyclarr usa alias de red (`sonarr-4k`, `sonarr-anime`, `radarr-4k`) porque ignora varias instancias con la misma URL.
