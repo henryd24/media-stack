@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Conecta Prowlarr <-> Sonarr/Radarr <-> qBittorrent por API. Idempotente.
 Uso: python3 -I scripts/configure.py   (con el stack ya levantado y ~1 min de arranque)"""
-import json, re, subprocess, sys, time, urllib.request, urllib.parse, http.cookiejar
+import json, os, re, subprocess, sys, time, urllib.request, urllib.parse, http.cookiejar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV = dict(l.split("=", 1) for l in (ROOT / ".env").read_text().splitlines() if "=" in l and not l.startswith("#"))
 CONF = (ROOT / ENV["CONFIG_DIR"]).resolve()
 import secrets
-QB_USER = "henda"
+QB_USER = os.environ.get("QB_USER", ENV.get("QB_USER", "admin"))
 QB_PASS_FILE = CONF / "qbittorrent" / ".qb_pass"
 
 def api_key(app):
@@ -88,9 +88,54 @@ def setup_prowlarr(apps):
         s.update(name=name, syncLevel="fullSync"); call(base, key, "POST", "/api/v1/applications", s)
     print("Prowlarr OK  apps=Sonarr,Radarr (los indexers los agregas tú en la UI; se sincronizan solos)")
 
+# ---- Idioma: preferir releases con audio latino + original; descartar los "solo latino".
+# Edita estas dos listas si quieres otro idioma (p. ej. "castellano").
+LANG_TERM = r"\b(latino|latam|es[-. ]?419|spa[-. ]?lat)\b"
+DUAL_TERM = r"\b(dual|multi|eng(lish)?|ingl[eé]s)\b"
+LANG_CFS = {   # nombre: (puntaje, especificaciones)
+    "Latino + Original (Dual/Multi)": (1000, [("ReleaseTitleSpecification", False, {"value": LANG_TERM}),
+                                              ("ReleaseTitleSpecification", False, {"value": DUAL_TERM})]),
+    "Solo Latino (sin idioma original)": (-10000, [("ReleaseTitleSpecification", False, {"value": LANG_TERM}),
+                                                   ("LanguageSpecification", True, {"value": -2, "exceptLanguage": False})]),
+}
+LANG_PROFILES = {"sonarr": ["WEB-1080p", "WEB-2160p"], "radarr": ["HD Bluray + WEB", "UHD Bluray + WEB"]}
+
+def setup_idioma(name, port, key):
+    base = f"http://127.0.0.1:{port}"
+    have = {c["name"]: c for c in call(base, key, "GET", "/api/v3/customformat")}
+    ids = {}
+    for cf, (score, specs) in LANG_CFS.items():
+        body = {"name": cf, "includeCustomFormatWhenRenaming": False, "specifications": [
+            {"name": f"{i}-{impl}", "implementation": impl, "negate": neg, "required": True,
+             "fields": [{"name": k, "value": v} for k, v in f.items()]} for i, (impl, neg, f) in enumerate(specs)]}
+        if cf in have:
+            body["id"] = have[cf]["id"]; r = call(base, key, "PUT", f"/api/v3/customformat/{body['id']}", body)
+        else: r = call(base, key, "POST", "/api/v3/customformat", body)
+        ids[cf] = (r["id"], score)
+    done = []
+    for p in call(base, key, "GET", "/api/v3/qualityprofile"):
+        if p["name"] not in LANG_PROFILES[name]: continue
+        for cf, (i, score) in ids.items():
+            e = next((x for x in p["formatItems"] if x["format"] == i), None)
+            if e: e["score"] = score
+            else: p["formatItems"].append({"format": i, "name": cf, "score": score})
+        call(base, key, "PUT", f"/api/v3/qualityprofile/{p['id']}", p); done.append(p["name"])
+    print(f"{name} idioma OK  perfiles={done or 'ninguno aún (Recyclarr los crea; vuelve a ejecutar)'}")
+
+def setup_recyclarr(sk, rk):
+    """Escribe recyclarr.env con las API keys si falta y lanza una sincronización (crea los perfiles TRaSH)."""
+    envf = ROOT / "recyclarr.env"
+    if not envf.exists():
+        envf.write_text(f"RADARR_API_KEY={rk}\nSONARR_API_KEY={sk}\n"); envf.chmod(0o600)
+        subprocess.run(["docker", "compose", "up", "-d", "--force-recreate", "recyclarr"], cwd=ROOT, capture_output=True)
+    r = subprocess.run(["docker", "exec", "recyclarr", "recyclarr", "sync"], capture_output=True, text=True)
+    print("Recyclarr", "OK (perfiles TRaSH sincronizados)" if r.returncode == 0 else "sync falló (revisa `docker logs recyclarr`)")
+
 if __name__ == "__main__":
     pw = setup_qbit()
     sk = setup_arr("sonarr", 8989, "tv", "/data/media/tv", "tvCategory", pw)
     rk = setup_arr("radarr", 7878, "movies", "/data/media/movies", "movieCategory", pw)
     setup_prowlarr([("Sonarr", 8989, sk), ("Radarr", 7878, rk)])
+    setup_recyclarr(sk, rk)
+    setup_idioma("radarr", 7878, rk); setup_idioma("sonarr", 8989, sk)
     print("\nFalta (UI): indexers en Prowlarr, Bazarr (proveedores+Sonarr/Radarr), Jellyseerr (login Jellyfin) y libraries en Jellyfin.")

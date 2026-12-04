@@ -18,6 +18,9 @@ radarr:
       - trash_id: 64fb5f9858489bdac2af690e27c8f42f  # UHD Bluray + WEB
         reset_unmatched_scores:
           enabled: true
+          except:
+            - Latino + Original (Dual/Multi)
+            - Solo Latino (sin idioma original)
 
     custom_format_groups:
       ################################################################################
