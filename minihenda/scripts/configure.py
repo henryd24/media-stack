@@ -140,7 +140,9 @@ def setup_bazarr():
     m = re.search(r"^\s+apikey: (\S+)", cfg.read_text(), re.M) if cfg.exists() else None
     if not m: print("Bazarr: sin config.yaml aún; vuelve a ejecutar"); return
     data = urllib.parse.urlencode({"settings-subsync-use_subsync": "true", "settings-subsync-use_subsync_threshold": "false",
-                                   "settings-general-minimum_score": "80"}).encode()
+                                   "settings-general-minimum_score": "80",
+                                   # sin búsqueda de framerate: llegó a estirar subtítulos y desfasarlos de forma creciente
+                                   "settings-subsync-gss": "false", "settings-subsync-no_fix_framerate": "true"}).encode()
     req = urllib.request.Request("http://127.0.0.1:6767/api/system/settings", data=data, headers={"X-API-KEY": m.group(1)})
     try: urllib.request.urlopen(req, timeout=30); print("Bazarr OK  subsync activado, puntaje mínimo series=80")
     except Exception as e: print(f"Bazarr: no pude aplicar ajustes ({e})")
